@@ -31,7 +31,7 @@ from split_miner.bpmn import (
     StartEvent,
     Task,
 )
-from split_miner.miner import split_miner
+from split_miner.miner import split_miner, split_miner_2
 
 VERSION: str = "0.0.0"
 """The package version."""
