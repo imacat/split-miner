@@ -73,11 +73,6 @@ class RefinedDirectlyFollowsGraph:
     ) -> None:
         """Build the refined DFG from lifecycle traces.
 
-        For each trace, scan for end events.  After each
-        end event, collect all start events that occur
-        before the next end event.  These form the
-        directly-follows pairs per Definition 6.
-
         :param traces: The event log.
         """
         for trace, count in traces.items():
@@ -98,17 +93,6 @@ class RefinedDirectlyFollowsGraph:
                 if lifecycle == "end":
                     self.__sinks.add(node)
                     break
-            # Detect self-loops: activity with multiple
-            # complete lifecycles in a trace.
-            end_counts: dict[Node, int] = {}
-            for node, lifecycle in trace:
-                if lifecycle == "end":
-                    end_counts[node] = (
-                        end_counts.get(node, 0) + 1
-                    )
-            for node, cnt in end_counts.items():
-                if cnt > 1:
-                    self.__self_loops.add(node)
             # Definition 6: ax ->r ay iff ay starts
             # after ax ends with no other end event
             # between.
@@ -121,12 +105,8 @@ class RefinedDirectlyFollowsGraph:
     ) -> None:
         """Scan a single trace for refined DF relations.
 
-        Walk through events.  When we see an end event
-        for activity ax, record ax as a "pending source".
-        When we see a start event for ay, create edges
-        from all pending sources to ay.  When we see
-        another end event, clear all pending sources
-        (since the new end event is "between").
+        A self-relation ax ->r ax is recorded as a
+        self-loop instead of an edge.
 
         :param trace: The lifecycle trace.
         :param count: The trace frequency.
@@ -144,16 +124,16 @@ class RefinedDirectlyFollowsGraph:
                 # All pending sources directly-follow
                 # to this activity.
                 for src in pending:
-                    if src != node:
-                        pair: tuple[Node, Node] = (
-                            src, node
-                        )
-                        self.__df_freq[pair] = (
-                            self.__df_freq.get(
-                                pair, 0
-                            )
-                            + count
-                        )
+                    if src == node:
+                        self.__self_loops.add(node)
+                        continue
+                    pair: tuple[Node, Node] = (
+                        src, node
+                    )
+                    self.__df_freq[pair] = (
+                        self.__df_freq.get(pair, 0)
+                        + count
+                    )
 
     @property
     def nodes(self) -> set[Node]:
@@ -190,8 +170,11 @@ class RefinedDirectlyFollowsGraph:
     def self_loops(self) -> set[Node]:
         """The set of self-loop nodes.
 
-        An activity is a self-loop if it completes
-        (has an end event) more than once in any trace.
+        An activity a is a self-loop if a ->r a holds per
+        Definition 6, that is, in some trace an end event
+        of a is followed by a start event of a with no
+        other end event in between.  Such self-relations
+        are excluded from :attr:`edges`.
 
         :return: The self-loop nodes.
         """
