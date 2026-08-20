@@ -20,9 +20,12 @@
 
 Uses activity lifecycle overlap to discover true concurrency:
 two activities A and B are concurrent iff
-2·|A⊓B| / (|A|+|B|) >= epsilon, where |A⊓B| is the number
-of traces where A and B have overlapping lifecycles,
-and |A| is the number of traces containing A.
+2·|A⊓B| / (|A|+|B|) >= epsilon, where |A⊓B| is the total
+number of observations of overlapping lifecycles of A and B,
+and |A| is the total number of complete lifecycle
+observations of A, i.e. a start event matched by its end
+event.  Every execution counts, including repeated
+executions within a single trace.
 
 Reference:
     Augusto, A., Dumas, M., & La Rosa, M. (2021).
@@ -66,7 +69,8 @@ class RefinedPrunedDFG:
 
     Uses Equation 5 from the SM 2.0 paper to detect
     true concurrency via overlapping activity lifecycles,
-    then prunes edges between concurrent activities.
+    counting every complete lifecycle observation, then
+    prunes edges between concurrent activities.
 
     :param dfg: The refined DFG.
     :param traces: The lifecycle traces.
@@ -107,10 +111,12 @@ class RefinedPrunedDFG:
     ) -> None:
         """Discover concurrency via lifecycle overlap.
 
-        For each pair of activities, count the number
-        of trace instances where their lifecycles overlap
-        (one starts before the other ends).  Apply
-        Equation 5: 2·|A⊓B| / (|A|+|B|) >= epsilon.
+        Applies Equation 5: two activities are concurrent
+        iff 2·|A⊓B| / (|A|+|B|) >= epsilon, where |A⊓B|
+        is the total number of observations of overlapping
+        lifecycles of A and B, and |A| and |B| are the
+        total numbers of complete lifecycle observations
+        of A and of B.
 
         :param traces: The lifecycle traces.
         :param epsilon: The concurrency threshold.
@@ -167,9 +173,11 @@ class RefinedPrunedDFG:
     ) -> None:
         """Count lifecycle overlaps in a single trace.
 
-        An overlap between A and B occurs when one starts
-        before the other ends.  Track active activities
-        (started but not yet ended) to detect overlaps.
+        Every complete lifecycle, i.e. a start event
+        matched by its end event, counts as one activity
+        observation.  Every pair of complete lifecycles of
+        two distinct activities that overlap in time
+        counts as one overlap observation.
 
         :param trace: The lifecycle trace.
         :param count: The trace frequency.
@@ -178,42 +186,53 @@ class RefinedPrunedDFG:
         :param activity_count: Accumulated activity
             counts (mutated).
         """
-        # Track which activities are currently active
-        # (started but not ended).
-        active: set[Node] = set()
-        # Track pairs already counted as overlapping
-        # in this trace (canonical order to avoid
-        # double-counting when self-loops cause
-        # overlap in both directions).
-        overlapped: set[tuple[Node, Node]] = set()
-        # Track activities seen in this trace (for
-        # per-trace counting per Equation 5).
-        seen: set[Node] = set()
+        # Lifecycles started but not yet ended, per
+        # activity, in start order.
+        active: dict[Node, list[int]] = {}
+        # Lifecycles matched by their end event.
+        complete: set[int] = set()
+        # Overlapping lifecycle pairs, to be counted
+        # once both lifecycles are complete.
+        overlapped: list[
+            tuple[tuple[Node, Node], int, int]
+        ] = []
+        next_id: int = 0
         for node, lifecycle in trace:
             if lifecycle == "start":
-                # This activity overlaps with all
-                # currently active activities.
-                for other in active:
+                started: int = next_id
+                next_id += 1
+                # This lifecycle overlaps with all
+                # currently active lifecycles.
+                for other, ids in active.items():
+                    if other == node:
+                        continue
                     pair: tuple[Node, Node] = (
-                        _canonical_pair(
-                            other, node
-                        )
+                        _canonical_pair(other, node)
                     )
-                    if pair not in overlapped:
-                        overlapped.add(pair)
-                active.add(node)
+                    for other_id in ids:
+                        overlapped.append(
+                            (pair, other_id, started)
+                        )
+                active.setdefault(node, []).append(
+                    started
+                )
             elif lifecycle == "end":
-                active.discard(node)
-                seen.add(node)
-        # Count each activity once per trace
-        # (Equation 5: |A| = number of traces
-        # containing A).
-        for node in seen:
-            activity_count[node] = (
-                activity_count.get(node, 0) + count
-            )
-        # Add overlap counts (canonical pairs).
-        for pair in overlapped:
+                pending: list[int] = active.get(
+                    node, []
+                )
+                if not pending:
+                    continue
+                complete.add(pending.pop(0))
+                activity_count[node] = (
+                    activity_count.get(node, 0)
+                    + count
+                )
+        for pair, first, second in overlapped:
+            if (
+                first not in complete
+                or second not in complete
+            ):
+                continue
             overlap_count[pair] = (
                 overlap_count.get(pair, 0) + count
             )
